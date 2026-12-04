@@ -36,20 +36,64 @@ const MINE = [
     { id: '4C4lAq0xChr7kuFRxiCm2f' }, // Kama-Sound
 ];
 
-// 已逐一實測過的 Spotify 官方精選歌單（2026-12 驗證）
-const CURATED = [
+// 已逐一實測過的 Spotify 官方榜單（2026-12 驗證，每個都確認讀到 trackList）
+// 分兩組：app 每個貨架最多 30 個（MusicBrowse.shelfSize），所以唔可以全部塞一組。
+const CHART = [
+    // 地區榜
+    { id: '37i9dQZEVXbMDoHDwVN2tF', name: 'Top 50 - Global' },
+    { id: '37i9dQZEVXbLRQDuF5jeBp', name: 'Top 50 - USA' },
+    { id: '37i9dQZEVXbLnolsZ8PSNw', name: 'Top 50 - United Kingdom' },
+    { id: '37i9dQZEVXbKXQ4mDTEBXq', name: 'Top 50 - Japan' },
+    { id: '37i9dQZEVXbNG2KDcFcKOF', name: 'Top Songs - Global' },
+    // 年代榜
+    { id: '37i9dQZF1DWTJ7xPn4vNaz', name: 'All Out 70s' },
+    { id: '37i9dQZF1DX4UtSsGT1Sbe', name: 'All Out 80s' },
+    { id: '37i9dQZF1DX4o1oenSJRJd', name: 'All Out 2000s' },
+    { id: '37i9dQZF1DX5Ejj0EkURtP', name: 'All Out 2010s' },
+    // 熱門
     { id: '37i9dQZF1DXcBWIGoYBM5M', name: "Today's Top Hits" },
     { id: '37i9dQZF1DX4JAvHpjipBk', name: 'New Music Friday' },
+    { id: '37i9dQZF1DX4dyzvuaRJ0n', name: 'mint' },
+    { id: '37i9dQZF1DXbYM3nMM0oPk', name: 'Mega Hit Mix' },
+    { id: '37i9dQZF1DXa2PvUpywmrr', name: 'Party Hits' },
+];
+
+const GENRE = [
+    // 曲風
     { id: '37i9dQZF1DX0XUsuxWHRQd', name: 'RapCaviar' },
+    { id: '37i9dQZF1DX4SBhb3fqCJd', name: 'RNB X' },
     { id: '37i9dQZF1DWXRqgorJj26U', name: 'Rock Classics' },
-    { id: '37i9dQZF1DX4WYpdgoIcn6', name: 'Chill Hits' },
+    { id: '37i9dQZF1DX1lVhptIYRda', name: 'Hot Country' },
+    { id: '37i9dQZF1DXbITWG1ZJKYt', name: 'Jazz Classics' },
+    { id: '37i9dQZF1DWV0gynK7G6pD', name: 'New Classical' },
+    { id: '37i9dQZF1DX0BcQWzuB7ZO', name: 'Dance Hits' },
+    { id: '37i9dQZF1DX6aTaZa0K6VA', name: 'Pop Up' },
+    { id: '37i9dQZF1DX6J5NfMJS675', name: 'TECHNO BUNKER' },
+    // 心情
     { id: '37i9dQZF1DXdPec7aLTmlC', name: 'Happy Hits!' },
-    { id: '37i9dQZF1DWZeKCadgRdKQ', name: 'Deep Focus' },
+    { id: '37i9dQZF1DX3rxVfibe1L0', name: 'Mood Booster' },
+    { id: '37i9dQZF1DX4WYpdgoIcn6', name: 'Chill Hits' },
+    { id: '37i9dQZF1DWSiZVO2J6WeI', name: 'Dreamy Vibes' },
+    { id: '37i9dQZF1DWXe9gFZP0gtP', name: 'Stress Relief' },
     { id: '37i9dQZF1DWUa8ZRTfalHk', name: 'Pop Rising' },
     { id: '37i9dQZF1DWWQRwui0ExPn', name: 'lofi beats' },
-    { id: '37i9dQZF1DWSqmBTGDYngZ', name: 'Songs to Sing in the Shower' },
-    { id: '37i9dQZF1DXcF6B6QPhFDv', name: 'MARROW' },
+    { id: '37i9dQZF1DWUZ5bk6qqDSy', name: 'White Noise 10 Hours' },
+    // 運動／專注／睡眠
+    { id: '37i9dQZF1DX76Wlfdnj7AP', name: 'Beast Mode' },
+    { id: '37i9dQZF1DX70RN3TfWWJh', name: 'Workout' },
+    { id: '37i9dQZF1DX32NsLKyzScr', name: 'Power Hour' },
+    { id: '37i9dQZF1DWZeKCadgRdKQ', name: 'Deep Focus' },
+    { id: '37i9dQZF1DWZd79rJ6a7lp', name: 'Sleep' },
+    { id: '37i9dQZF1DX3Ogo9pFvBkY', name: 'Ambient Relaxation' },
 ];
+
+const SHELVES = {
+    mine: MINE,
+    chart: CHART,
+    genre: GENRE,
+};
+
+const CURATED = CHART.concat(GENRE);
 
 // 官方精選 + 你自己的歌單。你自己的排前面。
 function allPlaylists() {
@@ -144,16 +188,17 @@ function getConfig() {
             name: 'Spotify',
             groups: [
                 { name: '我的歌單', type: 'playlist', ui: 1, ext: { gid: 'mine' } },
-                { name: '精選歌單', type: 'playlist', ui: 1, ext: { gid: 'curated' } },
+                { name: '排行榜', type: 'playlist', ui: 1, ext: { gid: 'chart' } },
+                { name: '曲風與心情', type: 'playlist', ui: 1, ext: { gid: 'genre' } },
             ],
         },
     });
 }
 
-// 歌單貨架：每張卡片的 id 就是 Spotify 歌單 ID；名字同封面即時由嵌入頁取，並快取 6 小時。
+// 歌單貨架：每張卡片的 id 就是 Spotify 歌單 ID；名字同封面即時由嵌入頁取，並快取 15 分鐘。
 async function getPlaylists(ext) {
     const { gid } = argsify(ext);
-    const shelf = gid === 'mine' ? MINE : gid === 'curated' ? CURATED : null;
+    const shelf = SHELVES[gid] || null;
     if (!shelf) return jsonify({ list: [] });
 
     const cacheKey = 'spotify.shelf.' + gid;
