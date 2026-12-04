@@ -28,7 +28,12 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 //
 // 例：{ id: '5ABHKGoOzxkaa28ttQV9sE' },
 const MINE = [
-    // { id: '5ABHKGoOzxkaa28ttQV9sE' },
+    { id: '0grfTG6QkVElrjIJr3IfMD' }, // Fresh Finds — 各類型全新推薦 (2026 Q3)
+    { id: '6kkUEvsKS5gpc34s3AV33I' }, // Signal / Noise
+    { id: '53tKn4V09cT2qUSBzDVmME' }, // Liked Dec 2023
+    { id: '0YUGFcwpnTZTvDaZRyZuGo' }, // Kama -Modern
+    { id: '0UtTncBvT4QFrtyEs3pxXp' }, // Kama-Classic
+    { id: '4C4lAq0xChr7kuFRxiCm2f' }, // Kama-Sound
 ];
 
 // 已逐一實測過的 Spotify 官方精選歌單（2026-12 驗證）
@@ -52,6 +57,24 @@ function allPlaylists() {
 }
 
 const SHELF_TTL = 15 * 60 * 1000; // 15 分鐘：歌單加減歌最多等 15 分鐘就見到
+
+// 一次最多 4 個請求：QuickJS 同 Spotify 都受得住，又唔會太慢。
+async function pool(items, limit, work) {
+    const out = new Array(items.length);
+    let next = 0;
+    const runners = [];
+    for (let i = 0; i < Math.min(limit, items.length); i++) {
+        runners.push((async () => {
+            while (true) {
+                const index = next++;
+                if (index >= items.length) return;
+                out[index] = await work(items[index], index);
+            }
+        })());
+    }
+    await Promise.all(runners);
+    return out;
+}
 
 // ---- 工具 ----
 
@@ -120,6 +143,7 @@ function getConfig() {
         tabLibrary: {
             name: 'Spotify',
             groups: [
+                { name: '我的歌單', type: 'playlist', ui: 1, ext: { gid: 'mine' } },
                 { name: '精選歌單', type: 'playlist', ui: 1, ext: { gid: 'curated' } },
             ],
         },
@@ -129,14 +153,16 @@ function getConfig() {
 // 歌單貨架：每張卡片的 id 就是 Spotify 歌單 ID；名字同封面即時由嵌入頁取，並快取 6 小時。
 async function getPlaylists(ext) {
     const { gid } = argsify(ext);
-    if (gid !== 'curated') return jsonify({ list: [] });
+    const shelf = gid === 'mine' ? MINE : gid === 'curated' ? CURATED : null;
+    if (!shelf) return jsonify({ list: [] });
 
-    const cached = $cache.get('spotify.shelf');
+    const cacheKey = 'spotify.shelf.' + gid;
+    const cached = $cache.get(cacheKey);
     if (cached && cached.at && Date.now() - cached.at < SHELF_TTL && Array.isArray(cached.list)) {
         return jsonify({ list: cached.list });
     }
 
-    const answers = await Promise.all(allPlaylists().map(async (item) => {
+    const answers = await pool(shelf, 4, async (item) => {
         const e = await entity(item.id);
         const name = clean(item.name || (e && e.name));
         const art = e ? cover(e) : '';
@@ -149,10 +175,10 @@ async function getPlaylists(ext) {
             artist: { name: 'Spotify' },
             ext: { gid: 'songs', pid: item.id },
         };
-    }));
+    });
 
     const list = answers.filter((card) => card && card.name);
-    if (list.length) $cache.set('spotify.shelf', { at: Date.now(), list });
+    if (list.length) $cache.set(cacheKey, { at: Date.now(), list });
     return jsonify({ list });
 }
 

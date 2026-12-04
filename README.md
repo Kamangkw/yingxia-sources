@@ -16,6 +16,11 @@
 https://raw.githubusercontent.com/Kamangkw/yingxia-sources/main/spotify.js
 ```
 
+### 貨架
+
+- **我的歌單** — `MINE` 陣列（目前 6 個：Fresh Finds、Signal / Noise、Liked Dec 2023、Kama -Modern / Classic / Sound）
+- **精選歌單** — Spotify 官方 11 個
+
 ### 加自己的歌單
 
 改 `spotify.js` 的 `MINE` 陣列：
@@ -27,6 +32,9 @@ const MINE = [
 ```
 
 歌單 ID ＝ 分享連結 `open.spotify.com/playlist/` 後面那 22 個字元。要設公開。
+
+找歌單 ID：你的 User 頁面網址是 `/user/<用戶ID>`，那串用戶 ID 不是歌單 ID。
+請逐個打開歌單再複製網址。
 
 ### 已知限制
 
