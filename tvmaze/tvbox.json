@@ -1,0 +1,13 @@
+{
+  "sites": [
+    {
+      "key": "tvmaze-demo",
+      "name": "TVMaze 示範（劇集資料）",
+      "type": 3,
+      "api": "https://gist.githubusercontent.com/Kamangkw/4d10847ad145b5c3cc7faa2521f730ef/raw/tvmaze.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    }
+  ]
+}
