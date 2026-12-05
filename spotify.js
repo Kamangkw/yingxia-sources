@@ -1,7 +1,7 @@
 /*!
  * @name Spotify 精選歌單
  * @description Spotify 官方精選歌單與 30 秒試聽。Spotify 沒有公開搜尋 API，所以只列出官方精選歌單。
- * @version 1.0.1
+ * @version 1.0.2
  * @author Kamangkw
  */
 
@@ -234,9 +234,10 @@ async function song(track, e, playlistID) {
     };
 }
 
-// trackList -> 歌曲陣列（每首歌的封面用 pool 並行取，最多 4 個請求）
+// trackList -> 歌曲陣列。專輯封面逐首打 oEmbed，並行 10 個（實測 50 首歌約 1.2 秒；
+// 4 個要 4.4 秒。12 個仍然 0 失敗，16 個開始有 429，所以 10 留安全邊際）。
 async function songs(trackList, e, playlistID) {
-    const list = await pool(trackList, 4, (track) => song(track, e, playlistID));
+    const list = await pool(trackList, 10, (track) => song(track, e, playlistID));
     return list.filter(Boolean);
 }
 
@@ -345,14 +346,14 @@ async function search(ext) {
 
     // 搜歌曲：把符合的歌單展開，回真正的歌（這是唯一能搜到歌的方式）
     const groups = await Promise.all(hits.slice(0, 3).map((item) => entity(item.id)));
-    // 幾張歌單的歌排成一條，封面一次過用同一個 pool（總共仍然最多 4 個請求在飛）
+    // 幾張歌單的歌排成一條，封面一次過用同一個 pool（總共仍然最多 10 個請求在飛）
     const jobs = [];
     groups.forEach((e) => {
         if (!e) return;
         const pid = String(e.uri || '').split(':').pop();
         e.trackList.forEach((track) => jobs.push({ track, e, pid }));
     });
-    const list = (await pool(jobs, 4, (job) => song(job.track, job.e, job.pid))).filter(Boolean);
+    const list = (await pool(jobs, 10, (job) => song(job.track, job.e, job.pid))).filter(Boolean);
     return jsonify({ list });
 }
 
