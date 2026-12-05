@@ -1,7 +1,7 @@
 /*!
  * @name Spotify 精選歌單
  * @description Spotify 官方精選歌單與 30 秒試聽。Spotify 沒有公開搜尋 API，所以只列出官方精選歌單。
- * @version 1.0.0
+ * @version 1.0.1
  * @author Kamangkw
  */
 
@@ -9,6 +9,10 @@
 //
 // 資料來源：open.spotify.com 的公開嵌入頁（/embed/playlist/<id>），頁面內嵌完整 trackList：
 // 歌名、歌手、時長、30 秒試聽網址（p.scdn.co/mp3-preview/…）。
+//
+// 歌曲封面：嵌入頁的 trackList 每項 coverArt 都是 null，所以逐首去 oEmbed
+// （open.spotify.com/oembed?url=…/track/<id>）取該首歌自己的專輯封面
+// （thumbnail_url，300x300）。取不到就退回歌單封面。結果快取 15 分鐘。
 //
 // ⚠️ 能力邊界（實測）：
 //   - Spotify 沒有公開搜尋 API（/search 頁只有空殼、get_access_token 403、Web API 無 token 429）
@@ -19,6 +23,9 @@
 // 只用 prelude 提供的 $fetch / $cache / JSON / Promise，所以 iPhone、iPad、Apple TV 都跑得。
 
 const SPOTIFY_EMBED = 'https://open.spotify.com/embed/playlist/';
+// 單曲的專輯封面：oEmbed 回傳的 thumbnail_url 就是該首歌的 300x300 專輯封面。
+// （嵌入頁的 trackList 每項 coverArt 都是 null，所以只可以靠這個。）
+const SPOTIFY_OEMBED = 'https://open.spotify.com/oembed?url=https://open.spotify.com/track/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 // ── 你自己的歌單：喺呢個陣列加一行就得 ──────────────────────────────────
@@ -148,6 +155,53 @@ function cover(e) {
     return pick ? pick.url : '';
 }
 
+// 同一個 track 可能同時出現幾次（搜尋會展開幾張歌單）：共用同一個請求。
+const TRACK_COVER_INFLIGHT = {};
+
+// 一首歌自己的專輯封面。失敗（網絡錯、非 200、無 thumbnail_url）一律回空字串，
+// 由呼叫處用歌單封面補底，保證不會比現狀差。成功的結果快取 15 分鐘。
+async function albumCover(trackID) {
+    if (!trackID) return '';
+
+    const cacheKey = 'spotify.trackcover.' + trackID;
+    const cached = $cache.get(cacheKey);
+    if (cached && cached.at && Date.now() - cached.at < SHELF_TTL && typeof cached.url === 'string') {
+        return cached.url;
+    }
+
+    const shared = TRACK_COVER_INFLIGHT[trackID];
+    if (shared) return shared;
+
+    const job = (async () => {
+        let answer;
+        try {
+            answer = await $fetch.get(SPOTIFY_OEMBED + String(trackID), {
+                headers: { 'User-Agent': UA, 'Accept-Language': 'en' },
+            });
+        } catch (err) {
+            return '';
+        }
+        if (!answer || answer.status !== 200) return '';
+
+        let data = answer.data;
+        if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (err) { return ''; }
+        }
+        const url = data && typeof data.thumbnail_url === 'string' ? data.thumbnail_url : '';
+        if (!url) return '';
+
+        $cache.set(cacheKey, { at: Date.now(), url });
+        return url;
+    })();
+
+    TRACK_COVER_INFLIGHT[trackID] = job;
+    try {
+        return await job;
+    } finally {
+        delete TRACK_COVER_INFLIGHT[trackID];
+    }
+}
+
 // Spotify 的排版夾雜 U+00A0（不斷行空格）同 U+2018/2019（彎引號）；統一成普通字元。
 function clean(text) {
     return String(text == null ? '' : text)
@@ -158,7 +212,8 @@ function clean(text) {
 }
 
 // Spotify 的 trackList 一項 -> 這個 app 的歌曲格式
-function song(track, e, playlistID) {
+// cover 用該首歌自己的專輯封面；取不到才退回歌單封面（e 的 coverArt）。
+async function song(track, e, playlistID) {
     const title = clean(track.title);
     if (!title) return null;
     const artists = clean(track.subtitle).split(',').map((s) => s.trim()).filter(Boolean);
@@ -167,15 +222,22 @@ function song(track, e, playlistID) {
     const preview = track.audioPreview && track.audioPreview.url ? String(track.audioPreview.url) : '';
     // duration 是毫秒（app 見到 > 36000 會自動除以 1000，但這裡直接給秒更清楚）
     const ms = Number(track.duration) || 0;
+    const own = await albumCover(trackID);
     return {
         id: trackID,
         name: title,
         artist: { name: artists.join(' / ') },
         album: { name: clean(e.name) },
-        cover: cover(e),
+        cover: own || cover(e),
         duration: Math.round(ms / 1000),
         ext: { gid: 'songs', pid: playlistID, tid: trackID, preview },
     };
+}
+
+// trackList -> 歌曲陣列（每首歌的封面用 pool 並行取，最多 4 個請求）
+async function songs(trackList, e, playlistID) {
+    const list = await pool(trackList, 4, (track) => song(track, e, playlistID));
+    return list.filter(Boolean);
 }
 
 // ---- Listenify 方法 ----
@@ -243,7 +305,7 @@ async function getSongs(ext) {
     const e = await entity(pid);
     if (!e) return jsonify({ list: [] });
 
-    const list = e.trackList.map((track) => song(track, e, pid)).filter(Boolean);
+    const list = await songs(e.trackList, e, pid);
     if (list.length) $cache.set(cacheKey, { at: Date.now(), list });
     return jsonify({ list });
 }
@@ -283,15 +345,14 @@ async function search(ext) {
 
     // 搜歌曲：把符合的歌單展開，回真正的歌（這是唯一能搜到歌的方式）
     const groups = await Promise.all(hits.slice(0, 3).map((item) => entity(item.id)));
-    const list = [];
+    // 幾張歌單的歌排成一條，封面一次過用同一個 pool（總共仍然最多 4 個請求在飛）
+    const jobs = [];
     groups.forEach((e) => {
         if (!e) return;
         const pid = String(e.uri || '').split(':').pop();
-        e.trackList.forEach((track) => {
-            const one = song(track, e, pid);
-            if (one) list.push(one);
-        });
+        e.trackList.forEach((track) => jobs.push({ track, e, pid }));
     });
+    const list = (await pool(jobs, 4, (job) => song(job.track, job.e, job.pid))).filter(Boolean);
     return jsonify({ list });
 }
 
