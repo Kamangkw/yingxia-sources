@@ -41,6 +41,7 @@ const MINE = [
     { id: '0YUGFcwpnTZTvDaZRyZuGo' }, // Kama -Modern
     { id: '0UtTncBvT4QFrtyEs3pxXp' }, // Kama-Classic
     { id: '4C4lAq0xChr7kuFRxiCm2f' }, // Kama-Sound
+    { id: '1hZAKW7nE9iqsyhhsWezKr' }, // Kama Liked
 ];
 
 // 已逐一實測過的 Spotify 官方榜單（2026-12 驗證，每個都確認讀到 trackList）
