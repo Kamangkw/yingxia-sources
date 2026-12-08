@@ -47,7 +47,7 @@ const MINE = [
 `spotify.js` 頂部有：
 
 ```js
-const ALLOW_PREVIEW = true;
+const ALLOW_PREVIEW = false;
 ```
 
 - `true`：配不到 QQ／網易／migu／kuwo 時，用 Spotify 的 30 秒試聽。
@@ -58,7 +58,7 @@ const ALLOW_PREVIEW = true;
 ### 已知限制
 
 - Spotify 沒有公開搜尋 API，所以只搜到自己列出的歌單名字，搜不到全 Spotify。
-- 完整歌曲要 Premium + OAuth，QuickJS 做不到；配不到源時只播 30 秒試聽。
+- 完整歌曲要 Premium + OAuth，QuickJS 做不到；現時 `ALLOW_PREVIEW = false`，配不到源的歌直接跳過。
 - 歌單快取 15 分鐘；取不到的專輯封面短快取 3 分鐘。
 - Spotify 嵌入頁只給約 100 首，超過的歌（例如 830 首的歌單）拿不到。
 - 歌單內的歌每頁 20 首，逐頁載入。
