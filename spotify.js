@@ -65,6 +65,17 @@ const CHART = [
     { id: '37i9dQZF1DXa2PvUpywmrr', name: 'Party Hits' },
 ];
 
+// 廣東歌（全部 2026-12 逐一實測讀到 trackList；「Spotify」＝官方編輯歌單，
+// 「The Sounds of Spotify」＝Spotify 自家按曲風生成的歌單）
+const CANTO = [
+    { id: '37i9dQZF1DX4UYQxwfbtyk', name: 'Hot Hits Hong Kong' },
+    { id: '37i9dQZEVXbLwpL8TjsxOG', name: 'Top 50 - Hong Kong' },
+    { id: '37i9dQZEVXbMdvweCgpBAe', name: 'Top Songs - Hong Kong' },
+    { id: '6h7Jr2zbuBSNKAzajJ7BvD', name: 'The Sound of Cantopop' },
+    { id: '2CTX0IxBoq69Kq4trHCzAD', name: 'The Sound of Classic Cantopop' },
+    { id: '4uQKmfsrx5mLF1kcrJjASZ', name: 'The Sound of Vintage Cantonese Pop' },
+];
+
 const GENRE = [
     // 曲風
     { id: '37i9dQZF1DX0XUsuxWHRQd', name: 'RapCaviar' },
@@ -97,10 +108,11 @@ const GENRE = [
 const SHELVES = {
     mine: MINE,
     chart: CHART,
+    canto: CANTO,
     genre: GENRE,
 };
 
-const CURATED = CHART.concat(GENRE);
+const CURATED = CHART.concat(CANTO, GENRE);
 
 // 官方精選 + 你自己的歌單。你自己的排前面。
 function allPlaylists() {
@@ -166,7 +178,7 @@ async function entity(id) {
                 try { data = JSON.parse(m[1]); } catch (e) { data = null; }
                 const candidate = data && data.props && data.props.pageProps && data.props.pageProps.state
                     && data.props.pageProps.state.data && data.props.pageProps.state.data.entity;
-                if (candidate && Array.isArray(candidate.trackList)) found = candidate;
+                if (candidate && Array.isArray(candidate.trackList)) found = compactEntity(candidate);
             }
         }
         // 只有「Spotify 答咗」先快取（200 但無 entity = 私人／下架；404 亦都係固定答案）。
@@ -191,6 +203,27 @@ function cover(e) {
     return pick ? pick.url : '';
 }
 
+// 嵌入頁的 entity 連每首 track 的十幾個欄位一齊快取，一張 100 首的歌單就 40+ KB，
+// 而 app 每次寫快取都會重新序列化整個 preferences.json（ScriptRuntime.swift）。這裡只留
+// 我們實際會用的欄位，一首約 120 bytes，寫入同讀取都輕很多。
+function compactEntity(e) {
+    const tracks = [];
+    for (let i = 0; i < e.trackList.length; i++) {
+        const t = e.trackList[i];
+        if (!t || !t.title) continue;
+        const preview = t.audioPreview && t.audioPreview.url ? String(t.audioPreview.url) : '';
+        tracks.push({
+            title: t.title,
+            subtitle: t.subtitle || '',
+            uri: t.uri || '',
+            uid: t.uid || '',
+            duration: t.duration || 0,
+            preview: preview,
+        });
+    }
+    return { name: e.name || '', uri: e.uri || '', coverArt: e.coverArt || null, trackList: tracks };
+}
+
 // 同一個 track 可能同時出現幾次（搜尋會展開幾張歌單）：共用同一個請求。
 const TRACK_COVER_INFLIGHT = {};
 
@@ -198,11 +231,39 @@ const TRACK_COVER_INFLIGHT = {};
 // 由呼叫處用歌單封面補底，保證不會比現狀差。
 // 成功快取 15 分鐘；失敗（包括 429）快取 3 分鐘：否則同一張歌單翻頁／搜尋會不停重試，
 // 越試越慢，亦都會撞到 Spotify 的 rate limit。
+// 封面快取全部放在同一個 key 內（trackID -> {url, at}），上限 COVER_LIMIT 首，滿了就丟最舊的。
+// 用一個 key 而唔係每首歌一個 key：app 的 $cache 寫入係整份 preferences.json 重寫，
+// key 越散越多就越慢（見 ScriptRuntime.swift 的 local 處理）。
+const COVER_KEY = 'spotify.covers';
+const COVER_LIMIT = 300;
+
+// 記憶體內的封面表：一次 getSongs 只讀一次、寫一次。
+// （每首歌各寫一次 = 同一份 preferences.json 重寫 20 次，正是手機發熱的主因之一。）
+let coverMap = null;
+
+function coversRead() {
+    if (!coverMap) {
+        const value = $cache.get(COVER_KEY);
+        coverMap = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    }
+    return coverMap;
+}
+
+function coversFlush() {
+    if (!coverMap) return;
+    const ids = Object.keys(coverMap);
+    // 滿了就由最舊開始丟，保持檔案大小有上限。
+    if (ids.length > COVER_LIMIT) {
+        ids.sort((a, b) => (coverMap[a].at || 0) - (coverMap[b].at || 0));
+        for (let i = 0; i < ids.length - COVER_LIMIT; i++) delete coverMap[ids[i]];
+    }
+    $cache.set(COVER_KEY, coverMap);
+}
+
 async function albumCover(trackID) {
     if (!trackID) return '';
 
-    const cacheKey = 'spotify.trackcover.' + trackID;
-    const cached = $cache.get(cacheKey);
+    const cached = coversRead()[trackID];
     if (cached && cached.at && typeof cached.url === 'string') {
         const age = Date.now() - cached.at;
         if (cached.url ? age < SHELF_TTL : age < FAIL_TTL) return cached.url;
@@ -219,14 +280,12 @@ async function albumCover(trackID) {
             });
         } catch (err) {
             // 網絡錯：都短快取，避免同一輪操作（翻頁、搜尋）不停重試
-            $cache.set(cacheKey, { at: Date.now(), url: '' });
+            rememberCover(trackID, '');
             return '';
         }
         if (!answer || answer.status !== 200) {
             // 404 = 首歌無 oEmbed（固定答案）；429 = 限流。兩者都短快取，避免拖慢同一輪操作。
-            if (answer && (answer.status === 404 || answer.status === 429)) {
-                $cache.set(cacheKey, { at: Date.now(), url: '' });
-            }
+            if (answer && (answer.status === 404 || answer.status === 429)) rememberCover(trackID, '');
             return '';
         }
 
@@ -235,12 +294,7 @@ async function albumCover(trackID) {
             try { data = JSON.parse(data); } catch (err) { data = null; }
         }
         const url = data && typeof data.thumbnail_url === 'string' ? data.thumbnail_url : '';
-        if (!url) {
-            $cache.set(cacheKey, { at: Date.now(), url: '' });
-            return '';
-        }
-
-        $cache.set(cacheKey, { at: Date.now(), url });
+        rememberCover(trackID, url);
         return url;
     })();
 
@@ -250,6 +304,10 @@ async function albumCover(trackID) {
     } finally {
         delete TRACK_COVER_INFLIGHT[trackID];
     }
+}
+
+function rememberCover(trackID, url) {
+    coversRead()[trackID] = { url: url, at: Date.now() };
 }
 
 // Spotify 的排版夾雜 U+00A0（不斷行空格）同 U+2018/2019（彎引號）；統一成普通字元。
@@ -270,7 +328,7 @@ async function song(track, e, playlistID) {
     const artists = clean(track.subtitle).split(',').map((s) => s.trim()).filter(Boolean);
     const uri = String(track.uri || '');
     const trackID = uri.split(':').pop() || String(track.uid || '');
-    const preview = track.audioPreview && track.audioPreview.url ? String(track.audioPreview.url) : '';
+    const preview = String(track.preview || '');
     // duration 是毫秒（app 見到 > 36000 會自動除以 1000，但這裡直接給秒更清楚）
     const ms = Number(track.duration) || 0;
     const own = await albumCover(trackID);
@@ -285,11 +343,13 @@ async function song(track, e, playlistID) {
     };
 }
 
-// trackList -> 歌曲陣列。專輯封面逐首打 oEmbed，並行 10 個（實測 50 首歌約 1.2 秒；
-// 4 個要 4.4 秒。12 個仍然 0 失敗，16 個開始有 429，所以 10 留安全邊際）。
-// 嵌入頁一次過畀晒成張歌單，所以呢度只做「呢一頁」嘅歌：第 1 頁唔使等晒 100 首嘅封面。
+// trackList -> 歌曲陣列。專輯封面逐首打 oEmbed。
+// 並行 4 個：10 個雖然快（50 首約 1.2 秒），但同時開 10 條 HTTPS 連線會令手機網絡模組
+// 長時間滿載而發熱；4 個的射頻負載明顯低，實測 20 首約 1.5 秒，仍然可接受。
+// 嵌入頁一次過畀晒成張歌單，所以呢度只做「呢一頁」嘅歌。
 async function songs(trackList, e, playlistID) {
-    const list = await pool(trackList, 10, (track) => song(track, e, playlistID));
+    const list = await pool(trackList, 4, (track) => song(track, e, playlistID));
+    coversFlush();
     return list.filter(Boolean);
 }
 
@@ -304,6 +364,7 @@ function getConfig() {
             groups: [
                 { name: '我的歌單', type: 'playlist', ui: 1, ext: { gid: 'mine' } },
                 { name: '排行榜', type: 'playlist', ui: 1, ext: { gid: 'chart' } },
+                { name: '廣東歌', type: 'playlist', ui: 1, ext: { gid: 'canto' } },
                 { name: '曲風與心情', type: 'playlist', ui: 1, ext: { gid: 'genre' } },
             ],
         },

@@ -22,6 +22,7 @@ https://raw.githubusercontent.com/Kamangkw/yingxia-sources/main/spotify.js
 |---|---|
 | **我的歌單** | `MINE` 陣列（目前 6 個：Signal / Noise、Liked Dec 2023、Kama -Modern、Kama-Classic、Kama-Sound、Kama Liked） |
 | **排行榜** | 14 個：Top 50 Global / USA / UK / Japan、Top Songs Global、All Out 70s / 80s / 2000s / 2010s、Today's Top Hits、New Music Friday、mint、Mega Hit Mix、Party Hits |
+| **廣東歌** | 6 個（全部 Spotify 官方／Spotify 自家曲風歌單）：Hot Hits Hong Kong、Top 50 - Hong Kong、Top Songs - Hong Kong、The Sound of Cantopop、The Sound of Classic Cantopop、The Sound of Vintage Cantonese Pop |
 | **曲風與心情** | 23 個：RapCaviar、RNB X、Rock Classics、Hot Country、Jazz Classics、New Classical、Dance Hits、Pop Up、TECHNO BUNKER、Happy Hits!、Mood Booster、Chill Hits、Dreamy Vibes、Stress Relief、Pop Rising、lofi beats、White Noise、Beast Mode、Workout、Power Hour、Deep Focus、Sleep、Ambient Relaxation |
 
 > 每個貨架最多 30 個（app 的 `MusicBrowse.shelfSize`），所以分開兩組。
@@ -48,3 +49,5 @@ const MINE = [
 - 歌單快取 15 分鐘；取不到的專輯封面短快取 3 分鐘。
 - Spotify 嵌入頁只給約 100 首，超過的歌（例如 830 首的歌單）拿不到。
 - 歌單內的歌每頁 20 首，逐頁載入。
+- 專輯封面並行 4 個請求（以前 10 個）：慢少少，但手機網絡模組不會長時間滿載發熱。
+- 封面快取集中在一個 key、上限 300 首；每頁只寫一次快取（以前每首歌寫一次）。
