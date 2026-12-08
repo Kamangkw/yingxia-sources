@@ -42,6 +42,19 @@ const MINE = [
 找歌單 ID：你的 User 頁面網址是 `/user/<用戶ID>`，那串用戶 ID 不是歌單 ID。
 請逐個打開歌單再複製網址。
 
+### 試聽開關
+
+`spotify.js` 頂部有：
+
+```js
+const ALLOW_PREVIEW = true;
+```
+
+- `true`（預設）：配不到 QQ／網易／migu／kuwo 時，用 Spotify 的 30 秒試聽。
+- `false`：不再交試聽出去，配不到源的歌直接當作沒有音源（播放器會跳過）。
+
+改完重新載入擴展即生效，不用重裝。
+
 ### 已知限制
 
 - Spotify 沒有公開搜尋 API，所以只搜到自己列出的歌單名字，搜不到全 Spotify。

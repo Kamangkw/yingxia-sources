@@ -33,6 +33,16 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // 實測 50 張歌單只有 1 張首次載入偶爾回唔到 entity（重試即得），其餘全部正常。
 const LANG = 'zh-HK,zh;q=0.9';
 
+// ── 試聽開關 ─────────────────────────────────────────────────────────────
+// Spotify 只提供 30 秒 preview（p.scdn.co/mp3-preview/…），完整歌曲要 Premium + OAuth，QuickJS 做唔到。
+// 所以配到 QQ／網易／migu／kuwo 就播完整歌；配唔到，app 會退到這裡給的 preview。
+//
+//   true  = 保留 30 秒試聽（現狀）
+//   false = 不再把 preview 交出去。配唔到源的歌直接跳過，唔會用 30 秒試聽充當播放。
+//
+// 改完直接重新載入擴展即可，不用重裝。
+const ALLOW_PREVIEW = true;
+
 // ── 你自己的歌單：喺呢個陣列加一行就得 ──────────────────────────────────
 // 只要係「公開」歌單（Spotify 裡任何人開得到）。私人歌單讀唔到。
 // 寫法：{ id: '歌單ID' }，名稱會自動由 Spotify 取；想強制用某個名就加 name: '…'。
@@ -499,7 +509,9 @@ async function search(ext) {
 }
 
 // 只有 30 秒試聽。沒有 preview 的歌（少數）回空，app 會跳過。
+// ALLOW_PREVIEW = false 時一律回空：配不到 QQ／網易／migu／kuwo 的歌就當作沒有音源。
 async function getSongInfo(ext) {
+    if (!ALLOW_PREVIEW) return jsonify({ urls: [] });
     const { preview } = argsify(ext);
     if (!preview) return jsonify({ urls: [] });
     return jsonify({
