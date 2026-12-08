@@ -28,6 +28,11 @@ const SPOTIFY_EMBED = 'https://open.spotify.com/embed/playlist/';
 const SPOTIFY_OEMBED = 'https://open.spotify.com/oembed?url=https://open.spotify.com/track/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+// Spotify 會按 Accept-Language 回歌名／歌手名：zh-HK 時「Keung To」變「姜濤」、
+// 「Mag Lam」變「林欣彤」，西方歌手照舊英文（John Lennon 不變，Yoko Ono 變小野洋子）。
+// 實測 50 張歌單只有 1 張首次載入偶爾回唔到 entity（重試即得），其餘全部正常。
+const LANG = 'zh-HK,zh;q=0.9';
+
 // ── 你自己的歌單：喺呢個陣列加一行就得 ──────────────────────────────────
 // 只要係「公開」歌單（Spotify 裡任何人開得到）。私人歌單讀唔到。
 // 寫法：{ id: '歌單ID' }，名稱會自動由 Spotify 取；想強制用某個名就加 name: '…'。
@@ -165,7 +170,7 @@ async function entity(id) {
         let answer;
         try {
             answer = await $fetch.get(SPOTIFY_EMBED + id, {
-                headers: { 'User-Agent': UA, 'Accept-Language': 'en' },
+                headers: { 'User-Agent': UA, 'Accept-Language': LANG },
             });
         } catch (e) {
             return null; // 網絡錯：唔快取，下次再試
@@ -276,7 +281,7 @@ async function albumCover(trackID) {
         let answer;
         try {
             answer = await $fetch.get(SPOTIFY_OEMBED + String(trackID), {
-                headers: { 'User-Agent': UA, 'Accept-Language': 'en' },
+                headers: { 'User-Agent': UA, 'Accept-Language': LANG },
             });
         } catch (err) {
             // 網絡錯：都短快取，避免同一輪操作（翻頁、搜尋）不停重試
