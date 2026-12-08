@@ -1,34 +1,41 @@
 /*!
  * @name Spotify 精選歌單
- * @description Spotify 官方精選歌單、自己的歌單（MINE）與 30 秒試聽；每首歌有自己的專輯封面。Spotify 沒有公開搜尋 API，所以只列出歌單。
- * @version 1.1.0
+ * @description Spotify 官方精選歌單、自己的歌單（MINE）、自己的歌手（ARTISTS）同專輯（ALBUMS）；每首歌有自己的專輯封面。Spotify 沒有公開搜尋 API，所以只搜自己列出的歌單、歌手同專輯。
+ * @version 1.2.0
  * @author Kamangkw
  */
 
 // Spotify 音樂源（Listenify / XPTV extension 格式）
 //
-// 資料來源：open.spotify.com 的公開嵌入頁（/embed/playlist/<id>），頁面內嵌完整 trackList：
-// 歌名、歌手、時長、30 秒試聽網址（p.scdn.co/mp3-preview/…）。
+// 資料來源分兩層，邊種嘢就用最平嘅一種：
 //
-// 歌曲封面：嵌入頁的 trackList 每項 coverArt 都是 null，所以逐首去 oEmbed
-// （open.spotify.com/oembed?url=…/track/<id>）取該首歌自己的專輯封面
-// （thumbnail_url，300x300）。取不到就退回歌單封面。成功結果快取 15 分鐘，失敗結果短快取 3 分鐘。
+//   1. 卡片（貨架、搜尋結果）：oEmbed。一個 playlist／album／artist 只回名同封面，
+//      約 700 bytes；死咗或者私人嘅歌單直接 404。之前用嵌入頁要成 89 KB，
+//      即係 23 張卡嘅貨架由 3.3 MB 降到 16 KB（實測，並行 4）。
+//      open.spotify.com/oembed?url=https://open.spotify.com/<kind>/<id>
+//
+//   2. 歌曲：嵌入頁 /embed/<kind>/<id>，頁面內嵌完整 trackList：歌名、歌手、時長、
+//      30 秒試聽網址。playlist、album、artist 三個 kind 都有 trackList
+//      （artist 係熱門 10 首，album 係全張碟）。
+//
+// 歌曲封面：trackList 每項嘅 coverArt 都係 null，所以逐首去 oEmbed 取該首歌自己嘅
+// 專輯封面（thumbnail_url，300x300）。取不到就退回歌單／專輯封面。
+// 成功結果快取 15 分鐘，失敗結果短快取 3 分鐘。
 //
 // ⚠️ 能力邊界（實測）：
 //   - Spotify 沒有公開搜尋 API（/search 頁只有空殼、get_access_token 403、Web API 無 token 429）
-//     → 只可以搜「精選歌單的名字」，不可以搜全 Spotify 的歌曲。
-//   - 試聽只有 30 秒，而且是 Spotify 自己提供的 preview；完整歌曲要 Premium + OAuth，QuickJS 做唔到。
-//   - 歌單 ID 之外的私人歌單讀唔到（私人歌單嵌入頁會 404／無 entity）。
+//     → 只可以搜「自己列出的歌單／歌手／專輯」，不可以搜全 Spotify 的歌曲。
+//   - 試聽只有 30 秒；完整歌曲要 Premium + OAuth，QuickJS 做唔到。
+//   - 嵌入頁最多 100 首：超過嘅歌（例如 830 首嘅歌單）拿不到。
+//   - 私人歌單讀不到（嵌入頁無 entity、oEmbed 404）。
 //
 // 只用 prelude 提供的 $fetch / $cache / JSON / Promise，所以 iPhone、iPad、Apple TV 都跑得。
 
-const SPOTIFY_EMBED = 'https://open.spotify.com/embed/playlist/';
-// 單曲的專輯封面：oEmbed 回傳的 thumbnail_url 就是該首歌的 300x300 專輯封面。
-// （嵌入頁的 trackList 每項 coverArt 都是 null，所以只可以靠這個。）
-const SPOTIFY_OEMBED = 'https://open.spotify.com/oembed?url=https://open.spotify.com/track/';
+const SPOTIFY_EMBED = 'https://open.spotify.com/embed/';
+const SPOTIFY_OEMBED = 'https://open.spotify.com/oembed?url=https://open.spotify.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-// Spotify 會按 Accept-Language 回歌名／歌手名：zh-HK 時「Keung To」變「姜濤」、
+// Spotify 會按 Accept-Language 回歌名／歌手名／歌單名：zh-HK 時「Keung To」變「姜濤」、
 // 「Mag Lam」變「林欣彤」，西方歌手照舊英文（John Lennon 不變，Yoko Ono 變小野洋子）。
 // 實測 50 張歌單只有 1 張首次載入偶爾回唔到 entity（重試即得），其餘全部正常。
 const LANG = 'zh-HK,zh;q=0.9';
@@ -37,8 +44,8 @@ const LANG = 'zh-HK,zh;q=0.9';
 // Spotify 只提供 30 秒 preview（p.scdn.co/mp3-preview/…），完整歌曲要 Premium + OAuth，QuickJS 做唔到。
 // 所以配到 QQ／網易／migu／kuwo 就播完整歌；配唔到，app 會退到這裡給的 preview。
 //
-//   true  = 保留 30 秒試聽
-//   false = 不再把 preview 交出去。配唔到源的歌直接跳過，唔會用 30 秒試聽充當播放。（現時設定）
+//   true  = 保留 30 秒試聽（歌曲嘅 ext 會帶 preview）
+//   false = 不再把 preview 交出去，連 ext 都唔放（現時設定）。配唔到源的歌直接跳過。
 //
 // 改完直接重新載入擴展即可，不用重裝。
 const ALLOW_PREVIEW = false;
@@ -57,6 +64,19 @@ const MINE = [
     { id: '4C4lAq0xChr7kuFRxiCm2f' }, // Kama-Sound
     { id: '1hZAKW7nE9iqsyhhsWezKr' }, // Kama Liked
 ];
+
+// ── 歌手貨架：填咗先會出（空陣列就唔出呢個貨架）─────────────────────────
+// ID ＝ open.spotify.com/artist/【22 個字元】。歌單係佢嘅熱門 10 首（Spotify 嵌入頁上限）。
+// 填咗之後 search 可以用歌手名搜到佢嘅歌——呢個係唯一「搜歌」嘅方法。
+//
+// 例（Gareth.T，2026-12 實測 ID 有效、讀到 10 首熱門）：{ id: '6R57JlNKlnNrYaji0vw8xx', name: 'Gareth.T' },
+const ARTISTS = [];
+
+// ── 專輯貨架：填咗先會出 ────────────────────────────────────────────────
+// ID ＝ open.spotify.com/album/【22 個字元】。成張碟逐首歌，有齊曲目次序。
+//
+// 例：{ id: '1ATL5GLyefJaxhQzSPVrLX', name: 'Scorpion' },
+const ALBUMS = [];
 
 // 已逐一實測過的 Spotify 官方榜單（2026-12 驗證，每個都確認讀到 trackList）
 // 分兩組：app 每個貨架最多 30 個（MusicBrowse.shelfSize），所以唔可以全部塞一組。
@@ -120,25 +140,27 @@ const GENRE = [
     { id: '37i9dQZF1DX3Ogo9pFvBkY', name: 'Ambient Relaxation' },
 ];
 
+// 每個貨架：kind 決定 app 叫邊個方法（playlist → getPlaylists、album → getAlbums、artist → getArtists），
+// 亦決定打開卡片時 getSongs 要讀邊種嵌入頁。
 const SHELVES = {
-    mine: MINE,
-    chart: CHART,
-    canto: CANTO,
-    genre: GENRE,
+    mine: { kind: 'playlist', list: MINE },
+    chart: { kind: 'playlist', list: CHART },
+    canto: { kind: 'playlist', list: CANTO },
+    genre: { kind: 'playlist', list: GENRE },
+    artist: { kind: 'artist', list: ARTISTS },
+    album: { kind: 'album', list: ALBUMS },
 };
 
-const CURATED = CHART.concat(CANTO, GENRE);
-
-// 官方精選 + 你自己的歌單。你自己的排前面。
-function allPlaylists() {
-    return MINE.concat(CURATED);
-}
-
 const SHELF_TTL = 15 * 60 * 1000; // 15 分鐘：歌單加減歌最多等 15 分鐘就見到
-const FAIL_TTL = 3 * 60 * 1000; // 3 分鐘：取不到的封面短快取，避免同一張歌單／同一次搜尋不停重試
-const PAGE_SIZE = 20; // getSongs 每頁 20 首：app 逐頁叫，所以每頁只取該頁 20 首的封面
+const FAIL_TTL = 3 * 60 * 1000; // 3 分鐘：取不到的東西短快取，避免同一張歌單／同一次搜尋不停重試
+const PAGE_SIZE = 20; // getSongs 每頁 20 首（app 的 MusicCollections.pageSize）：只取該頁 20 首的封面
+const COVER_LIMIT = 300; // 封面表上限：滿了就丟最舊的
+const KEEP_MS = 12 * 60 * 60 * 1000; // 12 小時都無人再讀嘅頁面／entity 就刪，免得快取檔越滾越大
+const BOOK_KEY = 'spotify.v2.book'; // 封面表＋「我寫過邊個 key」嘅賬簿（放在同一個 key：一次寫入）
+const STORE = 'spotify.v2.'; // 所有快取 key 的前綴；改格式時改版本號就係全新一份，舊嘅自然過期
 
 // 一次最多 4 個請求：QuickJS 同 Spotify 都受得住，又唔會太慢。
+// （10 個雖然快，但同時開 10 條 HTTPS 連線會令手機網絡模組長時間滿載而發熱。）
 async function pool(items, limit, work) {
     const out = new Array(items.length);
     let next = 0;
@@ -156,66 +178,117 @@ async function pool(items, limit, work) {
     return out;
 }
 
-// ---- 工具 ----
-
-// 取嵌入頁的 __NEXT_DATA__ 中的 entity。失敗回 null（私人歌單、地區限制、下架都會係 null）。
-// 結果（連 null）快取 15 分鐘，同一時間同一個 id 的請求合併做一個：
-//   - getPlaylists() 載貨架時已經取過一次，入歌單（getSongs）就可以直接用慳咗成頁嵌入頁（實測約 460 ms）。
-//   - search() 唔會再為同一張歌單取兩次。
-const ENTITY_INFLIGHT = {};
-
-async function entity(id) {
-    if (!id) return null;
-
-    const cacheKey = 'spotify.entity.' + id;
-    const cached = $cache.get(cacheKey);
-    if (cached && cached.at && Date.now() - cached.at < SHELF_TTL && cached.entity !== undefined) {
-        return cached.entity;
-    }
-
-    const shared = ENTITY_INFLIGHT[id];
-    if (shared) return shared;
-
-    const job = (async () => {
-        let answer;
-        try {
-            answer = await $fetch.get(SPOTIFY_EMBED + id, {
-                headers: { 'User-Agent': UA, 'Accept-Language': LANG },
-            });
-        } catch (e) {
-            return null; // 網絡錯：唔快取，下次再試
-        }
-        let found = null;
-        if (answer && answer.status === 200 && typeof answer.data === 'string') {
-            const m = answer.data.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
-            if (m) {
-                let data;
-                try { data = JSON.parse(m[1]); } catch (e) { data = null; }
-                const candidate = data && data.props && data.props.pageProps && data.props.pageProps.state
-                    && data.props.pageProps.state.data && data.props.pageProps.state.data.entity;
-                if (candidate && Array.isArray(candidate.trackList)) found = compactEntity(candidate);
-            }
-        }
-        // 只有「Spotify 答咗」先快取（200 但無 entity = 私人／下架；404 亦都係固定答案）。
-        // 429／其他狀態唔快取，等佢 cool down。
-        if (answer && (answer.status === 200 || answer.status === 404)) {
-            $cache.set(cacheKey, { at: Date.now(), entity: found });
-        }
-        return found;
-    })();
-
-    ENTITY_INFLIGHT[id] = job;
-    try {
-        return await job;
-    } finally {
-        delete ENTITY_INFLIGHT[id];
-    }
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// ---- 快取賬簿 ----
+
+// app 的 $cache 寫入係整份 preferences.json 重寫（ScriptRuntime.swift），所以：
+//   - 封面集中一個 key，一頁只寫一次；
+//   - 「我寫過邊個 key」都記在同一個 key 裡面，一次寫入順便清走舊嘅；
+//   - app 的 local 冇得列 key，所以唔記住就永遠清唔到過期嘅頁面。
+let book = null;
+
+function bookRead() {
+    if (!book) {
+        const value = $cache.get(BOOK_KEY);
+        const usable = value && typeof value === 'object' && !Array.isArray(value);
+        book = usable ? value : {};
+        if (!book.covers || typeof book.covers !== 'object' || Array.isArray(book.covers)) book.covers = {};
+        if (!book.keys || typeof book.keys !== 'object' || Array.isArray(book.keys)) book.keys = {};
+    }
+    return book;
+}
+
+function coversRead() {
+    return bookRead().covers;
+}
+
+function rememberCover(trackID, url) {
+    coversRead()[trackID] = { url: url, at: Date.now() };
+}
+
+// 寫快取，順手登記喺賬簿（真正寫入賬簿要等 flush，因為寫一次就重寫成個檔）。
+function remember(key, value) {
+    $cache.set(key, value);
+    bookRead().keys[key] = Date.now();
+}
+
+// 一頁／一次搜尋完，寫一次賬簿：先清走 12 小時無再讀嘅 key，再將封面表裁剪到上限。
+function flush() {
+    const ledger = bookRead();
+    const now = Date.now();
+
+    const written = Object.keys(ledger.keys);
+    for (let i = 0; i < written.length; i++) {
+        const key = written[i];
+        if (now - (ledger.keys[key] || 0) > KEEP_MS) {
+            $cache.del(key);
+            delete ledger.keys[key];
+        }
+    }
+
+    const covers = Object.keys(ledger.covers);
+    if (covers.length > COVER_LIMIT) {
+        covers.sort((a, b) => (ledger.covers[a].at || 0) - (ledger.covers[b].at || 0));
+        for (let i = 0; i < covers.length - COVER_LIMIT; i++) delete ledger.covers[covers[i]];
+    }
+
+    $cache.set(BOOK_KEY, ledger);
+}
+
+// ---- 工具 ----
+
+// 一次請求，status 0（斷網）／429／5xx 重試一次先放棄。
+// 注意：app 的 $fetch 永遠唔會 throw——失敗都係回 { status: 0 }，所以唔可以靠 try/catch。
+async function fetchText(url, retries) {
+    const headers = { 'User-Agent': UA, 'Accept-Language': LANG };
+    const tries = retries == null ? 1 : retries;
+    let answer = null;
+    for (let attempt = 0; attempt <= tries; attempt++) {
+        answer = await $fetch.get(url, { headers: headers });
+        const status = answer ? Number(answer.status) || 0 : 0;
+        if (status !== 0 && status !== 429 && status < 500) return answer;
+        if (attempt < tries) await sleep(300);
+    }
+    return answer && { status: Number(answer.status) || 0, data: answer.data };
+}
+
+// Spotify 的排版夾雜 U+00A0（不斷行空格）同 U+2018/2019（彎引號）；統一成普通字元。
+// （U+00A0 用 \u00a0 寫，唔好直接打個字元入去：編輯器會當普通空格改咗佢。）
+function clean(text) {
+    return String(text == null ? '' : text)
+        .replace(/\u00a0/g, ' ')
+        .replace(/[‘’]/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function trackID(track) {
+    const uri = String(track && track.uri ? track.uri : '');
+    return uri.split(':').pop() || String((track && track.uid) || '');
+}
+
+// 嵌入頁的 entity -> 封面網址。歌單有 coverArt；專輯同歌手冇，最大張圖喺 visualIdentity.image。
 function cover(e) {
     const sources = (e && e.coverArt && e.coverArt.sources) || [];
     const pick = sources.find((s) => s && s.url);
-    return pick ? pick.url : '';
+    if (pick) return pick.url;
+
+    const images = (e && e.visualIdentity && e.visualIdentity.image) || [];
+    let url = '';
+    let width = -1;
+    for (let i = 0; i < images.length; i++) {
+        const image = images[i];
+        if (!image || !image.url) continue;
+        const size = Number(image.maxWidth) || 0;
+        if (size > width) {
+            url = image.url;
+            width = size;
+        }
+    }
+    return url;
 }
 
 // 嵌入頁的 entity 連每首 track 的十幾個欄位一齊快取，一張 100 首的歌單就 40+ KB，
@@ -236,136 +309,215 @@ function compactEntity(e) {
             preview: preview,
         });
     }
-    return { name: e.name || '', uri: e.uri || '', coverArt: e.coverArt || null, trackList: tracks };
+    // 專輯／歌手嘅封面喺 visualIdentity，壓縮時就順手變成一般嘅 coverArt，後面全部當一樣處理。
+    const art = cover(e);
+    return { name: e.name || '', uri: e.uri || '', coverArt: art ? { sources: [{ url: art }] } : null, trackList: tracks };
+}
+
+function parseEntity(text) {
+    if (typeof text !== 'string') return null;
+    const m = text.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+    if (!m) return null;
+    let data;
+    try { data = JSON.parse(m[1]); } catch (e) { return null; }
+    const entity = data && data.props && data.props.pageProps && data.props.pageProps.state
+        && data.props.pageProps.state.data && data.props.pageProps.state.data.entity;
+    if (!entity || !Array.isArray(entity.trackList)) return null;
+    return compactEntity(entity);
+}
+
+const ENTITY_INFLIGHT = {};
+
+// 取嵌入頁的 entity（歌單／專輯／歌手的 trackList）。
+// 結果（連 null）快取 15 分鐘，同一時間同一個 id 的請求合併做一個。
+// 200 但無 entity = Spotify 偶爾回空殼（實測 50 張得 1 張）：重試一次先當真，
+// 唔好即刻記住「呢張歌單無咗」15 分鐘。
+async function entity(id, kind) {
+    if (!id) return null;
+    const k = kind === 'album' || kind === 'artist' ? kind : 'playlist';
+    const cacheKey = STORE + 'entity.' + k + '.' + id;
+
+    const cached = $cache.get(cacheKey);
+    const ttl = cached && cached.short ? FAIL_TTL : SHELF_TTL;
+    if (cached && cached.at && Date.now() - cached.at < ttl && cached.entity !== undefined) {
+        return cached.entity;
+    }
+
+    const flight = k + ':' + id;
+    const shared = ENTITY_INFLIGHT[flight];
+    if (shared) return shared;
+
+    const job = (async () => {
+        const url = SPOTIFY_EMBED + k + '/' + id;
+        let answer = await fetchText(url, 1);
+        let status = answer ? Number(answer.status) || 0 : 0;
+        let found = status === 200 ? parseEntity(answer.data) : null;
+
+        if (!found && status === 200) {
+            await sleep(250);
+            answer = await fetchText(url, 0);
+            status = answer ? Number(answer.status) || 0 : 0;
+            found = status === 200 ? parseEntity(answer.data) : null;
+        }
+
+        // 只有「Spotify 答咗」先快取：404（私人／下架）係固定答案，可以記 15 分鐘；
+        // 200 但無 entity 係空殼，短快取 3 分鐘等佢自己好返；429／斷網唔快取。
+        if (status === 404) remember(cacheKey, { at: Date.now(), entity: null });
+        else if (found) remember(cacheKey, { at: Date.now(), entity: found });
+        else if (status === 200) remember(cacheKey, { at: Date.now(), entity: null, short: true });
+        return found;
+    })();
+
+    ENTITY_INFLIGHT[flight] = job;
+    try {
+        return await job;
+    } finally {
+        delete ENTITY_INFLIGHT[flight];
+    }
 }
 
 // 同一個 track 可能同時出現幾次（搜尋會展開幾張歌單）：共用同一個請求。
 const TRACK_COVER_INFLIGHT = {};
 
-// 一首歌自己的專輯封面。失敗（網絡錯、非 200、無 thumbnail_url）一律回空字串，
-// 由呼叫處用歌單封面補底，保證不會比現狀差。
-// 成功快取 15 分鐘；失敗（包括 429）快取 3 分鐘：否則同一張歌單翻頁／搜尋會不停重試，
+// 一首歌自己的專輯封面。失敗（斷網、非 200、無 thumbnail_url）一律回空字串，
+// 由呼叫處用歌單／專輯封面補底，保證不會比現狀差。
+// 成功快取 15 分鐘；失敗（包括 429 同斷網）快取 3 分鐘：否則同一張歌單翻頁／搜尋會不停重試，
 // 越試越慢，亦都會撞到 Spotify 的 rate limit。
-// 封面快取全部放在同一個 key 內（trackID -> {url, at}），上限 COVER_LIMIT 首，滿了就丟最舊的。
-// 用一個 key 而唔係每首歌一個 key：app 的 $cache 寫入係整份 preferences.json 重寫，
-// key 越散越多就越慢（見 ScriptRuntime.swift 的 local 處理）。
-const COVER_KEY = 'spotify.covers';
-const COVER_LIMIT = 300;
+async function albumCover(trackIDValue) {
+    if (!trackIDValue) return '';
 
-// 記憶體內的封面表：一次 getSongs 只讀一次、寫一次。
-// （每首歌各寫一次 = 同一份 preferences.json 重寫 20 次，正是手機發熱的主因之一。）
-let coverMap = null;
-
-function coversRead() {
-    if (!coverMap) {
-        const value = $cache.get(COVER_KEY);
-        coverMap = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    }
-    return coverMap;
-}
-
-function coversFlush() {
-    if (!coverMap) return;
-    const ids = Object.keys(coverMap);
-    // 滿了就由最舊開始丟，保持檔案大小有上限。
-    if (ids.length > COVER_LIMIT) {
-        ids.sort((a, b) => (coverMap[a].at || 0) - (coverMap[b].at || 0));
-        for (let i = 0; i < ids.length - COVER_LIMIT; i++) delete coverMap[ids[i]];
-    }
-    $cache.set(COVER_KEY, coverMap);
-}
-
-async function albumCover(trackID) {
-    if (!trackID) return '';
-
-    const cached = coversRead()[trackID];
+    const cached = coversRead()[trackIDValue];
     if (cached && cached.at && typeof cached.url === 'string') {
         const age = Date.now() - cached.at;
         if (cached.url ? age < SHELF_TTL : age < FAIL_TTL) return cached.url;
     }
 
-    const shared = TRACK_COVER_INFLIGHT[trackID];
+    const shared = TRACK_COVER_INFLIGHT[trackIDValue];
     if (shared) return shared;
 
     const job = (async () => {
-        let answer;
-        try {
-            answer = await $fetch.get(SPOTIFY_OEMBED + String(trackID), {
-                headers: { 'User-Agent': UA, 'Accept-Language': LANG },
-            });
-        } catch (err) {
-            // 網絡錯：都短快取，避免同一輪操作（翻頁、搜尋）不停重試
-            rememberCover(trackID, '');
+        const answer = await fetchText(SPOTIFY_OEMBED + 'track/' + String(trackIDValue), 1);
+        const status = answer ? Number(answer.status) || 0 : 0;
+        if (status !== 200) {
+            rememberCover(trackIDValue, '');
             return '';
         }
-        if (!answer || answer.status !== 200) {
-            // 404 = 首歌無 oEmbed（固定答案）；429 = 限流。兩者都短快取，避免拖慢同一輪操作。
-            if (answer && (answer.status === 404 || answer.status === 429)) rememberCover(trackID, '');
-            return '';
-        }
-
         let data = answer.data;
         if (typeof data === 'string') {
             try { data = JSON.parse(data); } catch (err) { data = null; }
         }
         const url = data && typeof data.thumbnail_url === 'string' ? data.thumbnail_url : '';
-        rememberCover(trackID, url);
+        rememberCover(trackIDValue, url);
         return url;
     })();
 
-    TRACK_COVER_INFLIGHT[trackID] = job;
+    TRACK_COVER_INFLIGHT[trackIDValue] = job;
     try {
         return await job;
     } finally {
-        delete TRACK_COVER_INFLIGHT[trackID];
+        delete TRACK_COVER_INFLIGHT[trackIDValue];
     }
 }
 
-function rememberCover(trackID, url) {
-    coversRead()[trackID] = { url: url, at: Date.now() };
+// 卡片：oEmbed 只回名同封面（約 700 bytes），唔使為咗一個名下載 89 KB 嵌入頁。
+// 死咗／私人嘅歌單回 404，亦都係平價兼固定嘅答案（快取 15 分鐘）。
+const CARD_INFLIGHT = {};
+
+async function card(id, kind) {
+    if (!id) return null;
+    const k = kind === 'album' || kind === 'artist' ? kind : 'playlist';
+    const cacheKey = STORE + 'card.' + k + '.' + id;
+
+    const cached = $cache.get(cacheKey);
+    const ttl = cached && cached.short ? FAIL_TTL : SHELF_TTL;
+    if (cached && cached.at && Date.now() - cached.at < ttl && cached.card !== undefined) {
+        return cached.card;
+    }
+
+    const shared = CARD_INFLIGHT[k + ':' + id];
+    if (shared) return shared;
+
+    const job = (async () => {
+        const answer = await fetchText(SPOTIFY_OEMBED + k + '/' + id, 1);
+        const status = answer ? Number(answer.status) || 0 : 0;
+        let found = null;
+        if (status === 200) {
+            let data = answer.data;
+            if (typeof data === 'string') {
+                try { data = JSON.parse(data); } catch (err) { data = null; }
+            }
+            const name = clean(data && data.title);
+            if (name) {
+                found = {
+                    name: name,
+                    cover: data && typeof data.thumbnail_url === 'string' ? data.thumbnail_url : '',
+                };
+            }
+        }
+        // 同 entity 一樣：404 係固定答案記 15 分鐘；200 但無名就短快取，唔好一張卡都記死 15 分鐘。
+        if (status === 404) remember(cacheKey, { at: Date.now(), card: null });
+        else if (found) remember(cacheKey, { at: Date.now(), card: found });
+        else if (status === 200) remember(cacheKey, { at: Date.now(), card: null, short: true });
+        return found;
+    })();
+
+    CARD_INFLIGHT[k + ':' + id] = job;
+    try {
+        return await job;
+    } finally {
+        delete CARD_INFLIGHT[k + ':' + id];
+    }
 }
 
-// Spotify 的排版夾雜 U+00A0（不斷行空格）同 U+2018/2019（彎引號）；統一成普通字元。
-// （U+00A0 用 \u00a0 寫，唔好直接打個字元入去：編輯器會當普通空格改咗佢。）
-function clean(text) {
-    return String(text == null ? '' : text)
-        .replace(/\u00a0/g, ' ')
-        .replace(/[‘’]/g, "'")
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
-// Spotify 的 trackList 一項 -> 這個 app 的歌曲格式
-// cover 用該首歌自己的專輯封面；取不到才退回歌單封面（e 的 coverArt）。
-async function song(track, e, playlistID) {
-    const title = clean(track.title);
-    if (!title) return null;
-    const artists = clean(track.subtitle).split(',').map((s) => s.trim()).filter(Boolean);
-    const uri = String(track.uri || '');
-    const trackID = uri.split(':').pop() || String(track.uid || '');
-    const preview = String(track.preview || '');
-    // duration 是毫秒（app 見到 > 36000 會自動除以 1000，但這裡直接給秒更清楚）
-    const ms = Number(track.duration) || 0;
-    const own = await albumCover(trackID);
+function cardItem(id, kind, name, c) {
     return {
-        id: trackID,
-        name: title,
-        artist: { name: artists.join(' / ') },
-        album: { name: clean(e.name) },
-        cover: own || cover(e),
-        duration: Math.round(ms / 1000),
-        ext: { gid: 'songs', pid: playlistID, tid: trackID, preview },
+        id: String(id),
+        name: clean(name || (c && c.name)),
+        cover: (c && c.cover) || '',
+        ext: { gid: 'songs', pid: String(id), kind: kind },
     };
 }
 
-// trackList -> 歌曲陣列。專輯封面逐首打 oEmbed。
-// 並行 4 個：10 個雖然快（50 首約 1.2 秒），但同時開 10 條 HTTPS 連線會令手機網絡模組
-// 長時間滿載而發熱；4 個的射頻負載明顯低，實測 20 首約 1.5 秒，仍然可接受。
+// Spotify 的 trackList 一項 -> 這個 app 的歌曲格式
+// cover 用該首歌自己的專輯封面；取不到才退回歌單／專輯封面（e 的 coverArt）。
+// artist 唔再按逗號切開再駁 ' / '：app 自己會用 '/' 分歌手（MusicExtensions.swift），
+// 切開反而會搞爛 "Tyler, The Creator"、"AC/DC" 呢類名。
+async function song(track, e, id, kind) {
+    const title = clean(track.title);
+    if (!title) return null;
+    const tid = trackID(track);
+    const own = await albumCover(tid);
+    // duration 是毫秒（app 見到 > 36000 會自動除以 1000，但這裡直接給秒更清楚）
+    const ms = Number(track.duration) || 0;
+    const item = {
+        id: tid,
+        name: title,
+        artist: { name: clean(track.subtitle) },
+        cover: own || cover(e),
+        duration: Math.round(ms / 1000),
+        ext: { gid: 'songs', pid: String(id), kind: kind, tid: tid },
+    };
+    // 專輯名只有真專輯先有意思；歌單名唔可以當專輯名（每首歌嘅專輯都變咗歌單名）。
+    if (kind === 'album') item.album = { name: clean(e.name) };
+    if (ALLOW_PREVIEW) item.ext.preview = String(track.preview || '');
+    return item;
+}
+
+// trackList -> 歌曲陣列。專輯封面逐首打 oEmbed，並行 4 個。
 // 嵌入頁一次過畀晒成張歌單，所以呢度只做「呢一頁」嘅歌。
-async function songs(trackList, e, playlistID) {
-    const list = await pool(trackList, 4, (track) => song(track, e, playlistID));
-    coversFlush();
+async function songs(trackList, e, id, kind) {
+    const list = await pool(trackList, 4, (track) => song(track, e, id, kind));
     return list.filter(Boolean);
+}
+
+// 名稱比對的排序：完全一樣 > 開頭一樣 > 包含 > 唔中。
+function rankName(name, query) {
+    const text = clean(name).toLowerCase();
+    if (!text || !query) return 3;
+    if (text === query) return 0;
+    if (text.indexOf(query) === 0) return 1;
+    if (text.indexOf(query) >= 0) return 2;
+    return 3;
 }
 
 // ---- Listenify 方法 ----
@@ -373,7 +525,7 @@ async function songs(trackList, e, playlistID) {
 function getConfig() {
     return jsonify({
         name: 'Spotify 精選歌單',
-        ver: 1,
+        ver: 2,
         tabLibrary: {
             name: 'Spotify',
             groups: [
@@ -381,130 +533,155 @@ function getConfig() {
                 { name: '排行榜', type: 'playlist', ui: 1, ext: { gid: 'chart' } },
                 { name: '廣東歌', type: 'playlist', ui: 1, ext: { gid: 'canto' } },
                 { name: '曲風與心情', type: 'playlist', ui: 1, ext: { gid: 'genre' } },
+                // 下面兩個貨架要喺 ARTISTS／ALBUMS 填咗先會出現（app 會跳過空貨架）
+                { name: '歌手', type: 'artist', ui: 1, ext: { gid: 'artist' } },
+                { name: '專輯', type: 'album', ui: 1, ext: { gid: 'album' } },
             ],
         },
     });
 }
 
-// 歌單貨架：每張卡片的 id 就是 Spotify 歌單 ID；名字同封面即時由嵌入頁取，並快取 15 分鐘。
-async function getPlaylists(ext) {
+// 貨架：每張卡片的 id 就是 Spotify 的歌單／專輯／歌手 ID；
+// 名字同封面即時由 oEmbed 取（約 700 bytes 一張），並快取 15 分鐘。
+async function shelf(ext, kind) {
     const { gid } = argsify(ext);
-    const shelf = SHELVES[gid] || null;
-    if (!shelf) return jsonify({ list: [] });
+    const definition = SHELVES[gid] || null;
+    if (!definition || definition.kind !== kind || !definition.list.length) return jsonify({ list: [] });
 
-    const cacheKey = 'spotify.shelf.' + gid;
+    const cacheKey = STORE + 'shelf.' + gid;
     const cached = $cache.get(cacheKey);
     if (cached && cached.at && Date.now() - cached.at < SHELF_TTL && Array.isArray(cached.list)) {
         return jsonify({ list: cached.list });
     }
 
-    const answers = await pool(shelf, 4, async (item) => {
-        const e = await entity(item.id);
-        const name = clean(item.name || (e && e.name));
-        const art = e ? cover(e) : '';
-        // 你自己的歌單讀唔到（私人、或已刪）就跳過，唔會出現空卡片
+    const answers = await pool(definition.list, 4, async (item) => {
+        const c = await card(item.id, kind);
+        const name = clean(item.name || (c && c.name));
+        // 連名都無（私人、已刪、連唔到）就跳過，唔會出現空卡片
         if (!name) return null;
-        return {
-            id: item.id,
-            name: name,
-            cover: art,
-            artist: { name: 'Spotify' },
-            ext: { gid: 'songs', pid: item.id },
-        };
+        return cardItem(item.id, kind, name, c);
     });
 
     const list = answers.filter((card) => card && card.name);
-    if (list.length) $cache.set(cacheKey, { at: Date.now(), list });
+    if (list.length) remember(cacheKey, { at: Date.now(), list });
+    flush();
     return jsonify({ list });
 }
 
-// 歌單內的歌。app 逐頁叫（page 1、2、3…），每頁 20 首：
+async function getPlaylists(ext) { return shelf(ext, 'playlist'); }
+async function getArtists(ext) { return shelf(ext, 'artist'); }
+async function getAlbums(ext) { return shelf(ext, 'album'); }
+
+// 歌單／專輯／歌手內的歌。app 逐頁叫（page 1、2、3…），每頁 20 首：
 // 嵌入頁一次就畀晒成張歌單（50–100 首），但封面要逐首打 oEmbed，所以只取「呢一頁」20 首嘅封面，
 // 第 1 頁唔使等晒 100 首。之後各頁唔使再取嵌入頁（entity 快取），封面亦已逐頁快取。
-// 超出歌單長度回空（app 見到空頁就停）。
+// 超出長度回空（app 見到空頁就停）。
 async function getSongs(ext) {
-    const { pid, page } = argsify(ext);
+    const { pid, page, kind } = argsify(ext);
+    const k = kind === 'album' || kind === 'artist' ? kind : 'playlist';
     const p = Number(page) || 1;
     if (p < 1 || !pid) return jsonify({ list: [] });
 
-    const cacheKey = 'spotify.songs.' + pid + '.' + p;
+    const cacheKey = STORE + 'list.' + k + '.' + pid + '.' + p;
     const cached = $cache.get(cacheKey);
     if (cached && cached.at && Date.now() - cached.at < SHELF_TTL && Array.isArray(cached.list)) {
         return jsonify({ list: cached.list });
     }
 
-    const e = await entity(pid);
+    const e = await entity(pid, k);
     if (!e) return jsonify({ list: [] });
 
     const slice = e.trackList.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
     if (!slice.length) return jsonify({ list: [] });
 
-    const list = await songs(slice, e, pid);
-    if (list.length) $cache.set(cacheKey, { at: Date.now(), list });
+    const list = await songs(slice, e, pid, k);
+    if (list.length) remember(cacheKey, { at: Date.now(), list });
+    flush();
     return jsonify({ list });
 }
 
-async function getAlbums(ext) { return jsonify({ list: [] }); }
-async function getArtists(ext) { return jsonify({ list: [] }); }
+// 所有可以搜嘅來源（歌單、專輯、歌手），連 kind。
+function sources() {
+    const out = [];
+    const gids = Object.keys(SHELVES);
+    for (let i = 0; i < gids.length; i++) {
+        const definition = SHELVES[gids[i]];
+        for (let j = 0; j < definition.list.length; j++) {
+            const item = definition.list[j];
+            out.push({ id: item.id, name: clean(item.name), kind: definition.kind });
+        }
+    }
+    return out;
+}
 
-// 只搜「歌單名字」——Spotify 沒有公開歌曲搜尋 API。
-// 歌單搜尋（type=playlist）只得一頁；歌曲搜尋（type=song）每頁 20 首，逐頁叫唔會重覆。
+// 未寫名嘅（例如你自己嘅歌單）先用 oEmbed 問一次名，之後靠卡片快取。
+async function namedSources() {
+    return pool(sources(), 4, async (item) => {
+        if (item.name) return item;
+        const c = await card(item.id, item.kind);
+        return { id: item.id, name: c ? c.name : '', kind: item.kind };
+    });
+}
+
+// Spotify 沒有公開搜尋 API，所以只搜自己列出的歌單／專輯／歌手名：
+//   - 歌手名命中，回佢嘅熱門歌（呢個係唯一「搜歌」嘅方法，所以歌手排先）；
+//   - 歌單／專輯名命中，回入面嘅歌；有歌名命中就只回命中嗰啲；
+//   - 同一首歌喺幾張歌單出現，只出一次。
 async function search(ext) {
     const { text, type, page } = argsify(ext);
     const query = clean(text).toLowerCase();
     const p = Number(page) || 1;
     if (!query) return jsonify({ list: [] });
-    // app 翻頁時會重複叫 search：歌單只有一頁，所以第 2 頁起直接回空（否則會回同一批結果）。
+    // app 翻頁時會重複叫 search：卡片只有一頁，所以第 2 頁起直接回空（否則會回同一批結果）。
     if (type !== 'song' && p > 1) return jsonify({ list: [] });
 
-    // 名稱未定的歌單（你自己的）要先向 Spotify 取一次名才搜得到。
-    // 用 pool(4)（同 getPlaylists 一樣），唔好 unbounded Promise.all 一次過打晒 6 個。
-    // 已經有快取嘅（之前開過貨架／入過歌單）就唔使再打請求。
-    const resolved = await pool(allPlaylists(), 4, async (item) => {
-        if (item.name) return item;
-        const e = await entity(item.id);
-        return { id: item.id, name: clean(e && e.name) };
-    });
-    const hits = resolved.filter((item) => String(item.name || '').toLowerCase().includes(query));
+    const hits = (await namedSources())
+        .map((item) => ({ id: item.id, name: item.name, kind: item.kind, rank: rankName(item.name, query) }))
+        .filter((item) => item.rank < 3)
+        .sort((a, b) => a.rank - b.rank);
     if (!hits.length) return jsonify({ list: [] });
 
-    if (type === 'playlist') {
-        // entity() 有快取同 in-flight 合併：上面解析名嗰陣已經拎咗（MINE），呢度唔會再取多一次。
-        const list = await pool(hits, 4, async (item) => {
-            const e = await entity(item.id);
-            return {
-                id: item.id, name: item.name || clean(e && e.name), cover: e ? cover(e) : '',
-                artist: { name: 'Spotify' },
-                ext: { gid: 'songs', pid: item.id },
-            };
+    // 卡片搜尋（playlist／album）：回命中嘅歌單／專輯卡。
+    if (type !== 'song') {
+        const wanted = hits.filter((item) => item.kind === type).slice(0, 30);
+        const cards = await pool(wanted, 4, async (item) => {
+            const c = await card(item.id, item.kind);
+            return c ? cardItem(item.id, item.kind, item.name || c.name, c) : null;
         });
-        return jsonify({ list: list.filter((card) => card.name) });
+        flush();
+        return jsonify({ list: cards.filter(Boolean) });
     }
 
-    // 專輯搜尋：Spotify 精選只有歌單，沒有專輯。
-    if (type !== 'song') return jsonify({ list: [] });
+    // 歌曲搜尋：展開命中嘅來源，歌手排先（歌手名命中，佢嘅熱門歌先係用家想要嘅）。
+    const ordered = hits.slice().sort((a, b) =>
+        (a.kind === 'artist' ? 0 : 1) - (b.kind === 'artist' ? 0 : 1) || a.rank - b.rank);
+    const chosen = ordered.slice(0, 3);
+    const entities = await pool(chosen, 4, (item) => entity(item.id, item.kind));
 
-    // 搜歌曲：把符合的歌單展開，回真正的歌（這是唯一能搜到歌的方式）。
-    // 以前一次過展開最多 3 張歌單（成 300 首）逐首打 oEmbed；現在逐頁 20 首，
-    // 而且已經快取咗嘅歌單（MINE／開過嘅貨架）唔使再取嵌入頁。
-    const groups = await pool(hits.slice(0, 3), 4, (item) => entity(item.id));
-    // 幾張歌單的歌排成一條，封面一次過用同一個 pool（總共仍然最多 10 個請求在飛）
     const jobs = [];
-    groups.forEach((e) => {
-        if (!e) return;
-        const pid = String(e.uri || '').split(':').pop();
-        e.trackList.forEach((track) => {
-            // 歌名／歌手名有齊關鍵字就排前面（真正「搜到歌」），唔使為咗 100 首嘅封面逐首打 oEmbed。
+    const seen = {};
+    for (let i = 0; i < chosen.length; i++) {
+        const e = entities[i];
+        if (!e) continue;
+        const item = chosen[i];
+        for (let j = 0; j < e.trackList.length; j++) {
+            const track = e.trackList[j];
+            const tid = trackID(track);
+            if (tid && seen[tid]) continue; // 同一首歌喺幾張歌單：只出一次
+            if (tid) seen[tid] = true;
             const hay = (clean(track.title) + ' ' + clean(track.subtitle)).toLowerCase();
-            jobs.push({ track, e, pid, matched: hay.includes(query) });
-        });
-    });
-    // 有命中就只回命中嗰啲；一首都唔中就照舊回歌單入面嘅歌（逐頁 20 首）。
-    const matchedJobs = jobs.filter((job) => job.matched);
-    const usable = matchedJobs.length ? matchedJobs : jobs;
+            jobs.push({ track: track, e: e, pid: item.id, kind: item.kind, matched: hay.indexOf(query) >= 0 });
+        }
+    }
+
+    // 有歌名／歌手命中就只回命中嗰啲；一首都唔中就回匹配歌單入面嘅歌（搜歌單名都應該有歌）。
+    const matched = jobs.filter((job) => job.matched);
+    const usable = matched.length ? matched : jobs;
     const slice = usable.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
     if (!slice.length) return jsonify({ list: [] });
-    const list = (await pool(slice, 10, (job) => song(job.track, job.e, job.pid))).filter(Boolean);
+
+    const list = (await pool(slice, 4, (job) => song(job.track, job.e, job.pid, job.kind))).filter(Boolean);
+    flush(); // 搜尋攞到嘅封面同樣寫返快取，唔好下次再問一次
     return jsonify({ list });
 }
 
