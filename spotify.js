@@ -37,11 +37,11 @@ const LANG = 'zh-HK,zh;q=0.9';
 // Spotify 只提供 30 秒 preview（p.scdn.co/mp3-preview/…），完整歌曲要 Premium + OAuth，QuickJS 做唔到。
 // 所以配到 QQ／網易／migu／kuwo 就播完整歌；配唔到，app 會退到這裡給的 preview。
 //
-//   true  = 保留 30 秒試聽（現狀）
-//   false = 不再把 preview 交出去。配唔到源的歌直接跳過，唔會用 30 秒試聽充當播放。
+//   true  = 保留 30 秒試聽
+//   false = 不再把 preview 交出去。配唔到源的歌直接跳過，唔會用 30 秒試聽充當播放。（現時設定）
 //
 // 改完直接重新載入擴展即可，不用重裝。
-const ALLOW_PREVIEW = true;
+const ALLOW_PREVIEW = false;
 
 // ── 你自己的歌單：喺呢個陣列加一行就得 ──────────────────────────────────
 // 只要係「公開」歌單（Spotify 裡任何人開得到）。私人歌單讀唔到。

@@ -50,8 +50,8 @@ const MINE = [
 const ALLOW_PREVIEW = true;
 ```
 
-- `true`（預設）：配不到 QQ／網易／migu／kuwo 時，用 Spotify 的 30 秒試聽。
-- `false`：不再交試聽出去，配不到源的歌直接當作沒有音源（播放器會跳過）。
+- `true`：配不到 QQ／網易／migu／kuwo 時，用 Spotify 的 30 秒試聽。
+- `false`（現時設定）：不再交試聽出去，配不到源的歌直接當作沒有音源（播放器會跳過）。
 
 改完重新載入擴展即生效，不用重裝。
 
