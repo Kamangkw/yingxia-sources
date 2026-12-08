@@ -35,7 +35,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 //
 // 例：{ id: '5ABHKGoOzxkaa28ttQV9sE' },
 const MINE = [
-    { id: '0grfTG6QkVElrjIJr3IfMD' }, // Fresh Finds — 各類型全新推薦 (2026 Q3)
+    { id: '37i9dQZF1DWWjGdmeTyeJ6' }, // Fresh Finds — Spotify 官方，各類型全新推薦
     { id: '6kkUEvsKS5gpc34s3AV33I' }, // Signal / Noise
     { id: '53tKn4V09cT2qUSBzDVmME' }, // Liked Dec 2023
     { id: '0YUGFcwpnTZTvDaZRyZuGo' }, // Kama -Modern
