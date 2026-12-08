@@ -20,7 +20,7 @@ https://raw.githubusercontent.com/Kamangkw/yingxia-sources/main/spotify.js
 
 | 貨架 | 內容 |
 |---|---|
-| **我的歌單** | `MINE` 陣列（目前 6 個：Fresh Finds、Signal / Noise、Liked Dec 2023、Kama -Modern / Classic / Sound） |
+| **我的歌單** | `MINE` 陣列（目前 6 個：Signal / Noise、Liked Dec 2023、Kama -Modern、Kama-Classic、Kama-Sound、Kama Liked） |
 | **排行榜** | 14 個：Top 50 Global / USA / UK / Japan、Top Songs Global、All Out 70s / 80s / 2000s / 2010s、Today's Top Hits、New Music Friday、mint、Mega Hit Mix、Party Hits |
 | **曲風與心情** | 23 個：RapCaviar、RNB X、Rock Classics、Hot Country、Jazz Classics、New Classical、Dance Hits、Pop Up、TECHNO BUNKER、Happy Hits!、Mood Booster、Chill Hits、Dreamy Vibes、Stress Relief、Pop Rising、lofi beats、White Noise、Beast Mode、Workout、Power Hour、Deep Focus、Sleep、Ambient Relaxation |
 
@@ -45,8 +45,9 @@ const MINE = [
 
 - Spotify 沒有公開搜尋 API，所以只搜到自己列出的歌單名字，搜不到全 Spotify。
 - 完整歌曲要 Premium + OAuth，QuickJS 做不到；配不到源時只播 30 秒試聽。
-- 歌單快取 15 分鐘。
+- 歌單快取 15 分鐘；取不到的專輯封面短快取 3 分鐘。
 - Spotify 嵌入頁只給約 100 首，超過的歌（例如 830 首的歌單）拿不到。
+- 歌單內的歌每頁 20 首，逐頁載入。
 
 ## TVBox 源
 

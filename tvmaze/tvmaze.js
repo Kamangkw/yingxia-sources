@@ -16,23 +16,50 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // ---- 小工具 ----
 
 // 統一一次 HTTP GET，回已解析的 JSON。req() 喺 Node 回 object、喺 QuickJS 回 string，兩種都處理。
+// HTTP 狀態唔係 2xx（例如 404 = 搵唔到、429 = 限流）會 throw，由呼叫處 catch 住當「無資料」。
 function getJSON(path) {
     const res = req(HOST + path, {
         headers: { 'User-Agent': UA, 'Accept': 'application/json' },
         timeout: 15000,
     });
+    const status = res && typeof res === 'object' && typeof res.status === 'number' ? res.status : 200;
     const raw = res && res.content != null ? res.content : res;
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (status < 200 || status >= 300) {
+        throw new Error('HTTP ' + status + ' for ' + path);
+    }
+    let data;
+    try {
+        data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch (e) {
+        throw new Error('bad JSON from ' + path);
+    }
+    if (data == null) throw new Error('empty JSON from ' + path);
+    // QuickJS 嘅 req() 只回字串、冇 HTTP status，所以再睇埋 body：TVMaze 出錯時會回
+    // { name: 'Not Found', code: 404, status: 404 }，呢啲唔係劇集資料，當失敗處理。
+    if (!Array.isArray(data) && typeof data === 'object'
+        && typeof data.status === 'number' && data.status >= 400) {
+        throw new Error('API error ' + data.status + ' for ' + path);
+    }
+    return data;
 }
 
-// 去 HTML 標籤 + 解少少實體，用於劇集簡介
+// 去 HTML 標籤 + 解 HTML 實體，用於劇集簡介。
+// 順序好重要：&amp; 要最後先解，否則 &amp;lt; 會被誤當成 < 。
 function plain(s) {
     return String(s || '')
         .replace(/<[^>]*>/g, ' ')
         .replace(/&nbsp;/g, ' ')
-        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
         .replace(/&quot;/g, '"')
         .replace(/&#39;/g, "'")
+        .replace(/&apos;/g, "'")
+        .replace(/&#(\d+);/g, (m, code) => {
+            const n = Number(code);
+            // 只解基本多文種平面（BMP）嘅數字實體，其餘原封不動，避免吐出半個 surrogate pair
+            return n > 0 && n <= 0xffff ? String.fromCharCode(n) : m;
+        })
+        .replace(/&amp;/g, '&')
         .replace(/\s+/g, ' ')
         .trim();
 }
@@ -66,12 +93,14 @@ const CATEGORIES = [
     { type_id: 'action', type_name: 'Action' },
 ];
 
-// TVMaze 沒有排序 API，所以人氣／近期用固定 id 區間當作「精選」，
-// 類型分類就用 /shows?page= 掃（每頁 250 個）揀出對應 genre。
-const CURATED = {
-    popular: [169, 82, 431, 1, 305, 526, 446, 530, 12, 14, 13, 4, 5, 6, 7, 8, 9, 10, 11, 15],
-    recent: [70000, 70001, 70002, 70003, 70004, 70005, 70006, 70007, 70008, 70009],
-};
+// TVMaze 沒有排序 API。人氣用 /shows?page=0（最早登記嗰批，id 最細 = 最多人睇過），
+// 近期首播用 /schedule（今日播出嘅劇集，按 show 去重）。兩者都係一個請求搞掂。
+// ⚠️ req() 係同步阻塞嘅：以前用 Promise.all 包住 20 個 getJSON，其實係 20 個逐個排隊，
+//    畫面要等 20 個 HTTP 先出到；改用下面嘅單一請求就快好多。
+const HOME_SHOWS = 20;
+const SCHEDULE_SHOWS = 20;
+const PAGE_SIZE = 60; // 分類每頁 60 個
+const SCAN_PAGES = 6; // 每次掃 6 頁（每頁 240–250 個 show），避免請求過多
 
 const GENRE_BY_TID = {
     drama: 'Drama',
@@ -91,48 +120,96 @@ async function home(filter) {
 }
 
 async function homeVod() {
-    // 首頁推薦：用精選 id 逐個拉詳情（最多 20 個，並行）
-    const ids = CURATED.popular.slice(0, 20);
-    const shows = await Promise.all(ids.map(async (id) => {
-        try { return getJSON('/shows/' + id); } catch (e) { return null; }
-    }));
-    return JSON.stringify({ list: shows.filter(Boolean).map(toVod) });
+    // 首頁推薦：一個請求拎晒 /shows?page=0（240 個），取頭 20 個。
+    let shows = [];
+    try {
+        const batch = getJSON('/shows?page=0');
+        if (Array.isArray(batch)) shows = batch.slice(0, HOME_SHOWS);
+    } catch (e) {
+        shows = [];
+    }
+    return JSON.stringify({ list: shows.map(toVod) });
+}
+
+// 今日播出嘅劇集（/schedule），按 show 去重，取頭 20 個。
+async function recentShows() {
+    let rows;
+    try {
+        rows = getJSON('/schedule');
+    } catch (e) {
+        return [];
+    }
+    if (!Array.isArray(rows)) return [];
+    const seen = {};
+    const list = [];
+    for (const row of rows) {
+        const show = row && row.show;
+        if (!show || seen[show.id]) continue;
+        seen[show.id] = true;
+        list.push(show);
+        if (list.length >= SCHEDULE_SHOWS) break;
+    }
+    return list;
 }
 
 async function category(tid, pg, filter, extend) {
     const page = Math.max(1, Number(pg) || 1);
+    const empty = JSON.stringify({ page, pagecount: 1, limit: 0, total: 0, list: [] });
 
-    if (CURATED[tid]) {
-        const ids = CURATED[tid];
-        const shows = await Promise.all(ids.map(async (id) => {
-            try { return getJSON('/shows/' + id); } catch (e) { return null; }
-        }));
-        const list = shows.filter(Boolean).map(toVod);
+    if (tid === 'popular') {
+        // 人氣：/shows?page=0 頭 20 個，只有 1 頁
+        let shows = [];
+        try {
+            const batch = getJSON('/shows?page=0');
+            if (Array.isArray(batch)) shows = batch.slice(0, HOME_SHOWS);
+        } catch (e) {
+            shows = [];
+        }
+        const list = shows.map(toVod);
+        return JSON.stringify({ page, pagecount: 1, limit: list.length, total: list.length, list });
+    }
+
+    if (tid === 'recent') {
+        // 近期首播：今日播出嘅劇，只有 1 頁
+        const list = (await recentShows()).map(toVod);
         return JSON.stringify({ page, pagecount: 1, limit: list.length, total: list.length, list });
     }
 
     const genre = GENRE_BY_TID[tid];
-    if (!genre) {
-        return JSON.stringify({ page, pagecount: 1, limit: 0, total: 0, list: [] });
-    }
+    if (!genre) return empty;
 
-    // 掃每頁 250 個，過濾出對應類型；TVMaze 有約 8 萬個 show，所以只掃有限頁數
-    const scanPages = 6; // 每次掃 6 頁 = 1500 個，避免請求過多
+    // 掃每頁 240–250 個，過濾出對應類型；TVMaze 有約 8 萬個 show，所以只掃有限頁數。
+    // pagecount 由實際結果決定（以前寫死 Math.ceil(60 / 60) + 1 = 永遠 2）。
+    const start = (page - 1) * SCAN_PAGES;
     const hits = [];
-    for (let i = 0; i < scanPages && hits.length < 60; i++) {
-        const p = (page - 1) * scanPages + i;
+    let scanned = 0;
+    let hasMore = false;
+    for (let i = 0; i < SCAN_PAGES; i++) {
         let batch;
-        try { batch = getJSON('/shows?page=' + p); } catch (e) { break; }
+        try {
+            batch = getJSON('/shows?page=' + (start + i));
+        } catch (e) {
+            break; // 404 = 超過最後一頁；429／網絡錯 = 當冇下一頁
+        }
         if (!Array.isArray(batch) || !batch.length) break;
+        scanned++;
         for (const show of batch) {
             if (Array.isArray(show.genres) && show.genres.includes(genre)) hits.push(show);
-            if (hits.length >= 60) break;
+            if (hits.length >= PAGE_SIZE) break;
         }
+        // 呢一頁仲未到最後一頁（正常一頁 240–250 個），即係仲有下一頁可以掃
+        hasMore = batch.length >= 200;
+        // 已經湊夠一頁就唔再掃（慳請求）；到咗最後一頁就停。
+        if (hits.length >= PAGE_SIZE || !hasMore) break;
     }
-    const list = hits.slice(0, 60).map(toVod);
+
+    const list = hits.slice(0, PAGE_SIZE).map(toVod);
+    // 掃完都唔夠一頁，或者已經到咗最後一頁 → 得一頁；否則仲有下一頁。
+    // 掃唔到嘢（404 超過最後一頁、限流、網絡錯）就停喺呢一頁，唔好報一個 app 永遠去唔到嘅下一頁。
+    const pagecount = scanned === 0 ? page : (list.length < PAGE_SIZE && !hasMore ? page : page + 1);
     return JSON.stringify({
         page,
-        pagecount: Math.ceil(60 / 60) + 1,
+        pagecount,
         limit: list.length,
         total: list.length,
         list,
@@ -140,12 +217,22 @@ async function category(tid, pg, filter, extend) {
 }
 
 async function detail(id) {
-    const show = getJSON('/shows/' + id);
-    const episodes = getJSON('/shows/' + id + '/episodes');
+    // 一個請求同時拎劇集資料、集數同演員（以前係 show + episodes 兩個請求，演員無拎）。
+    let show;
+    try {
+        show = getJSON('/shows/' + id + '?embed[]=episodes&embed[]=cast');
+    } catch (e) {
+        return JSON.stringify({ list: [] });
+    }
+    if (!show || show.id == null) return JSON.stringify({ list: [] });
+
+    const embedded = show._embedded || {};
+    const episodes = Array.isArray(embedded.episodes) ? embedded.episodes : [];
+    const cast = Array.isArray(embedded.cast) ? embedded.cast : [];
 
     // 集數按季分組，每組一條播放線（TVBox 的 vod_play_from 用 $$$ 分隔）
     const bySeason = {};
-    for (const ep of (Array.isArray(episodes) ? episodes : [])) {
+    for (const ep of episodes) {
         const s = Number(ep.season) || 0;
         (bySeason[s] = bySeason[s] || []).push(ep);
     }
@@ -165,6 +252,13 @@ async function detail(id) {
 
     const vod = toVod(show);
     vod.vod_id = String(show.id);
+    // 演員：「角色（演員）」，最多 10 個
+    vod.vod_actor = cast.slice(0, 10).map((c) => {
+        const person = c && c.person && c.person.name ? String(c.person.name) : '';
+        const character = c && c.character && c.character.name ? String(c.character.name) : '';
+        if (person && character) return character + '（' + person + '）';
+        return person || character;
+    }).filter(Boolean).join(', ');
     vod.vod_play_from = lines.length ? lines.join('$$$') : '劇集資料';
     vod.vod_play_url = urls.length ? urls.join('$$$') : ('沒有集數$' + show.id);
 
@@ -173,7 +267,16 @@ async function detail(id) {
 
 async function search(wd, quick, pg) {
     const page = Math.max(1, Number(pg) || 1);
-    const rows = getJSON('/search/shows?q=' + encodeURIComponent(String(wd || '')));
+    const empty = JSON.stringify({ page, pagecount: 1, limit: 0, total: 0, list: [] });
+    const keyword = String(wd || '').trim();
+    if (!keyword) return empty;
+
+    let rows;
+    try {
+        rows = getJSON('/search/shows?q=' + encodeURIComponent(keyword));
+    } catch (e) {
+        return empty;
+    }
     const list = (Array.isArray(rows) ? rows : [])
         .map((r) => r && r.show)
         .filter(Boolean)
