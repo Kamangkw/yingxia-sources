@@ -56,14 +56,7 @@ const ALLOW_PREVIEW = false;
 // 歌單 ID ＝ open.spotify.com/playlist/【這串 22 個字元】 或分享連結 ?si= 前面那段。
 //
 // 例：{ id: '5ABHKGoOzxkaa28ttQV9sE' },
-const MINE = [
-    { id: '6kkUEvsKS5gpc34s3AV33I' }, // Signal / Noise
-    { id: '53tKn4V09cT2qUSBzDVmME' }, // Liked Dec 2023
-    { id: '0YUGFcwpnTZTvDaZRyZuGo' }, // Kama -Modern
-    { id: '0UtTncBvT4QFrtyEs3pxXp' }, // Kama-Classic
-    { id: '4C4lAq0xChr7kuFRxiCm2f' }, // Kama-Sound
-    { id: '1hZAKW7nE9iqsyhhsWezKr' }, // Kama Liked
-];
+const MINE = [];
 
 // ── 歌手貨架：填咗先會出（空陣列就唔出呢個貨架）─────────────────────────
 // ID ＝ open.spotify.com/artist/【22 個字元】。歌單係佢嘅熱門 10 首（Spotify 嵌入頁上限）。
